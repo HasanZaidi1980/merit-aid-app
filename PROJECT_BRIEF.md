@@ -2,7 +2,7 @@
 
 A briefing for Claude Cowork (or any agent) picking this project up to **test, analyze, and improve** it. Read this first; it explains what the project is, how it's built, what's uncertain, and where to focus.
 
-This doc absorbed the former `FORMULAS.md` (§5–§6, §12) and `GOTCHAS.md` (§9) so there is one place to look. For *what's left to do*, see `PROJECT_STATE.md`.
+This doc absorbed the former `GOTCHAS.md` (§9). It also absorbed `FORMULAS.md` once — **that no longer holds.** `FORMULAS.md` exists again and is the system of record for the arithmetic; `CLAUDE.md` requires it to be updated in the same change that alters a formula. §5–§6 here are the narrative version and must not contradict it. For *what's left to do*, see `PROJECT_STATE.md` — §5 for the phases, §9 for deferred items.
 
 | | |
 |---|---|
@@ -26,7 +26,7 @@ This doc absorbed the former `FORMULAS.md` (§5–§6, §12) and `GOTCHAS.md` (�
 
 **Merit Aid Finder** helps middle-class families (household income ~$75k–$110k) find 4-year colleges that offer the best *all-around value* — generous institutional grant aid relative to a high sticker price, balanced against affordability and graduation outcomes.
 
-The core insight: some colleges have scary sticker prices but give large institutional grants, so the price a family actually pays can be lower than at a "cheaper" school. This app surfaces those hidden deals from official U.S. Department of Education **IPEDS 2022-23** data, ranks colleges by a composite value metric, visualizes the trade-offs, and offers an AI feature that cross-checks the numbers against each college's stated mission.
+The core insight: some colleges have scary sticker prices but give large institutional grants, so the price a family actually pays can be lower than at a "cheaper" school. This app surfaces those hidden deals from official U.S. Department of Education **IPEDS** data — 2022-23 for everything institutional, 2021-22 for every dollar figure, because IPEDS publishes student financial aid a year behind — ranks colleges by a composite value metric, and visualizes the trade-offs. It has **no AI feature**: the RAG panel that answered over "mission statements" was removed in Phase 3.5, because IPEDS has published no mission file since 2007 and the one in this repo was sample-generator output.
 
 Audience/context: this began as a student data project (a Python pipeline) and was rebuilt as a web app.
 
@@ -47,21 +47,20 @@ See `ANALYSIS.md` and `observed-api-contract.md` for what was actually observed 
 
 ```
 frontend/  React + Vite + Plotly single-page app (Financial Dashboard theme)
-backend/   FastAPI (Python) — data pipeline, scoring, RAG, JSON API
+backend/   FastAPI (Python) — data pipeline, scoring, JSON API
 deploy/    Terraform (GCP: VPC, GKE, Artifact Registry, Cloud Storage) + K8s manifests
 docker-compose.yml   runs frontend + backend together locally
 ```
 
 - **Frontend** calls same-origin `/api/*`. In dev, Vite proxies to the backend; in prod, nginx proxies to the backend service.
-- **Backend** loads 7 IPEDS CSVs, cleans + merges them on `UNITID`, computes metrics, and serves ranked results. It also builds a vector index over college mission statements for the AI feature.
+- **Backend** loads **6** IPEDS CSVs, cleans + merges them on `UNITID`, computes metrics, and serves ranked results. There is no vector index and no model: the mission-statement retrieval was removed in Phase 3.5 along with its data file.
 - **Deployment target** is GCP (GKE behind a Google Cloud Load Balancer), mirroring the reference app.
 
 ### Key backend files
-- `app/data.py` — load, clean (IPEDS missing-value sentinels −1/−2/−3/−9 → NaN), filter to 4-year degree-granting, merge the 7 files, build the analysis table.
+- `app/data.py` — load, clean (IPEDS missing-value sentinels −1/−2/−3/−9 → NaN), filter to 4-year degree-granting, merge the 6 files, build the analysis table.
 - `app/scoring.py` — all derived metrics and the ranking/filtering logic. **Audit here.**
 - `app/merit_policy.py` — the curated need-only roster and the `MERIT_POLICY` column. The one thing IPEDS cannot tell us; see §5.1.
 - `app/education.py` — percentile breakpoints + histograms for the education section, so the browser can re-score a hypothetical college without a request per slider drag.
-- `app/rag.py` — mission-statement embeddings (local `sentence-transformers`, TF-IDF fallback) + retrieval + Claude answer generation.
 - `app/main.py` — the `/api/*` endpoints.
 - `scripts/make_sample_data.py` — generates 7 realistic sample CSVs so the app runs without the real dataset.
 
@@ -78,19 +77,21 @@ docker-compose.yml   runs frontend + backend together locally
 
 ## 4. The data
 
-### The 7 IPEDS files
+### The 6 IPEDS files
 
-Placed in `backend/data/` with **exact** names:
+Placed in `backend/data/` with **exact** names, and listed in `app/config.py` (`FILES`):
 
-| File | Supplies |
-|---|---|
-| HD2022.csv | College directory + filter (name, state, control, level) |
-| SFA2122.csv | Avg institutional grant (`IGRNT_A`) + net price (`NPT442` private / `NPIS442` public) |
-| IC2022_AY.csv | Sticker price / cost-of-attendance components (`TUITION2`, charges) |
-| ADM2022.csv | SAT 75th percentile scores |
-| DRVADM2022.csv | Admissions rate (`DVADM01`) |
-| DRVGR2022.csv | Graduation rate (`GBA4RTT`) |
-| IC2022Mission.csv | Mission statements (for the AI feature) |
+| File | Survey year | Supplies |
+|---|---|---|
+| HD2022.csv | 2022-23 | College directory + filter (name, state, control, level) |
+| SFA2122.csv | **2021-22** | Avg institutional grant (`IGRNT_A`) + net price (`NPT442` private / `NPIS442` public) |
+| IC2022_AY.csv | 2022-23 | Sticker price / cost-of-attendance components (`TUITION2`, charges) |
+| ADM2022.csv | 2022-23 | SAT 75th percentile scores |
+| DRVADM2022.csv | 2022-23 | Admissions rate (`DVADM01`) |
+| DRVGR2022.csv | 2022-23 | Graduation rate (`GBA4RTT`) |
+
+Six, not seven. `IC2022Mission.csv` was removed in Phase 3.5 — it has never existed in
+IPEDS and the copy here was sample-generator output. See §9 Data.
 
 The app runs on generated **sample data** out of the box; real IPEDS files drop in by the same names.
 
@@ -112,11 +113,11 @@ The app runs on generated **sample data** out of the box; real IPEDS files drop 
 - **Net price is coalesced from two variables.** IPEDS splits it into `NPT442` (private institutions) and `NPIS442` (public, in-state). The two share an identical dictionary title and are mutually exclusive, so reading `NPT442` alone looks correct while silently dropping **726 of 1907** public universities. `data.net_price()` combines them. See §6 Resolved.
 - IPEDS missing sentinels `-1, -2, -3, -9` → `NaN`. In the real 2022-23 files **no negative sentinels appear** in any column this app reads — IPEDS leaves those cells blank — so this replacement is inert for this dataset. Kept for other years/columns.
 - Universe filter: `ICLEVEL == 1` **and** `HDEGOFR1 >= 3` (4-year, degree-granting).
-- All 7 files joined on `UNITID` (left joins onto the directory table).
+- All 6 files joined on `UNITID` (left joins onto the directory table).
 - Rows missing **any** of `TUITION2`, `IGRNT_A`, `NET_PRICE_MID` are dropped — no financial basis to analyze.
-- `ADMISSIONS_RATE` and `GRAD_RATE` are divided by 100 **only if** the column max exceeds 1.5 (heuristic to detect percent-vs-fraction encoding). See §6.
+- `ADMISSIONS_RATE` and `GRAD_RATE` are divided by 100 **by declaration**, from `config.RATE_COLUMNS`, because each variable's IPEDS dictionary entry says it is a percentage. `load_rates()` converts and then **verifies the result lands in 0..1**, raising if not. This replaced a `max > 1.5` heuristic in Phase 3 — that test read the data to decide what the data meant, and 7.4% of `GBA4RTT` values are already ≤ 1.5, so a filtered subset could have been left 100× too low with no error. See §6 Resolved and `FORMULAS.md` §7.
 
-> **Column-name case matters.** `data.py` uppercases headers only for `HD2022`; the other seven files are read with exact uppercase column names and will raise `KeyError` if the real headers differ. Verify before swapping in real data.
+> **Column-name case matters.** `data.py` uppercases headers only for `HD2022`; the other five files are read with exact uppercase column names and will raise `KeyError` if the real headers differ. Verify before swapping in real data. `_read()` strips a UTF-8 BOM from every header and `_resolve()` matches filenames case-insensitively — both ported from the Phase 7 branch, which hit `HD2023.csv` shipped alongside `adm2023.csv` in one IPEDS archive.
 
 ---
 
@@ -152,7 +153,7 @@ MGI = IGRNT_A / TUITION2
 ```
 The original project's metric. Grant relative to **tuition only**. Used by the `mgi_at_least_median` filter, not by Value Score.
 
-> ⚠️ **It does not measure merit.** `IGRNT_A` is *total* institutional grant aid — need-based and merit awards added together — and no IPEDS variable splits them (verified across all 663 columns of `SFA2122`). Both `MGI` and `AID_SHARE` therefore measure **generosity**, not merit. The UI labels this "Grant ÷ Tuition" for exactly that reason. See §5.1.
+> ⚠️ **It does not measure merit.** `IGRNT_A` is *total* institutional grant aid — need-based and merit awards added together — and no IPEDS variable splits them (verified across all 663 columns of `SFA2122` — 331 variables, each paired with its `X` imputation flag, plus `UNITID`). Both `MGI` and `AID_SHARE` therefore measure **generosity**, not merit. The UI labels this "Grant ÷ Tuition" for exactly that reason. See §5.1.
 
 **Aid Share**
 ```
@@ -230,7 +231,7 @@ In practice `no_grad_rate` can never appear on a *returned* row, because step 2 
 
 - **`unknown` is not a claim.** It means *unchecked*, or checked and unreadable. The column is a string rather than a bool precisely so there is no value that could be read as "offers merit aid" — 24 of 1,907 are resolved and a `False` on the other 1,883 would convert a known gap into an invented answer. `MERIT_POLICY_STATUS` separates the 32 we attempted and could not read from the 1,851 nobody has looked at.
 - **The flag touches no score.** It is a fact about the college, not a measurement of it, so it belongs in neither `RISK_FLAGS` nor `DATA_GAPS` and never moves a ranking.
-- **The filter is opt-in.** Defaulting it on would imply the other 1,881 colleges had been checked and cleared.
+- **The filter is opt-in.** Defaulting it on would imply the other **1,883** colleges had been checked and cleared (1,907 minus the 24 resolved — the old figure of 1,881 was 1,907 minus the 26-entry hand roster that Phase 4 replaced).
 
 **Status: provisional.** The list is compiled from well-documented institutional policy, *not* yet verified line-by-line against each institution's current Common Data Set. Verify before treating `need_only` as authoritative.
 
@@ -306,8 +307,9 @@ rather than left implicit:
 - **`AID_SHARE` divides two different cohorts.** `IGRNT_A` is institution-only, all
   incomes, averaged over grant recipients; the `BAND_GRANT` inside `COA` is all-source,
   $75k–$110k, averaged over the whole Title IV band. SFA2122 publishes no variable that
-  is both institution-only *and* band-specific — all 332 were checked, and none mentions
-  need, non-need or merit. Institution-only aid exceeds all-source aid at **527 of 1,907
+  is both institution-only *and* band-specific — all 331 substantive variables were
+  checked (the file's 663 columns are those plus one `X` imputation flag each, plus
+  `UNITID`), and none mentions need, non-need or merit. Institution-only aid exceeds all-source aid at **527 of 1,907
   colleges (27.6%)**, which is impossible if the cohorts matched, so that is a lower
   bound on the disagreement. Using `BAND_GRANT` instead would be cleaner but would
   measure federal and state generosity rather than the college's own. `FORMULAS.md` §4.
@@ -326,10 +328,12 @@ Two items are tracked elsewhere and are **not** scoring questions:
 ## 7. API contract
 
 - `GET /api/meta` — dataset stats (including `median_mgi`, the threshold `mgi_at_least_median` actually applies), default filter values, and the list of toggleable data dimensions.
-- `GET /api/colleges?max_net_price=&mgi_at_least_median=&top_n=&exclude_flagged=` — ranked shortlist; each row has 24 fields (see `observed-api-contract.md`).
-- `GET /api/rag/status` — `{ index_ready, api_key_set }`.
-- `POST /api/rag/query` — body `{ question, unitids?, college_names? }` → `{ answer, sources, mode }`. Retrieval is scoped to the currently shown colleges.
+- `GET /api/colleges?max_net_price=&mgi_at_least_median=&top_n=&exclude_flagged=` — ranked shortlist; each row has **27** fields, pinned by `test_api_row_schema_is_additive_only` (see `observed-api-contract.md`).
+- `GET /api/merit-policy` — the per-institution CDS records and their coverage.
+- `GET /api/education/distributions` — 101 percentile breakpoints for the browser-side sandbox.
 - `GET /api/health` — liveness.
+
+**Five endpoints, not seven.** `GET /api/rag/status` and `POST /api/rag/query` were removed in Phase 3.5 and `/api/rag/*` now returns 404; `test_the_removed_rag_endpoints_stay_removed` asserts it stays that way.
 
 ---
 
@@ -338,8 +342,8 @@ Two items are tracked elsewhere and are **not** scoring questions:
 **Docker (whole stack):**
 ```bash
 cd merit-aid-app/backend && pip install -r requirements.txt && python scripts/make_sample_data.py && cd ..
-# optional: echo "ANTHROPIC_API_KEY=sk-ant-..." > .env    (enables AI answers)
 docker compose up --build     # → http://localhost:8080
+# No .env, no API key, no secret — the only consumer of one was the removed RAG panel.
 ```
 
 **Direct:**
@@ -352,13 +356,11 @@ cd ../frontend && npm install && npm run dev   # http://localhost:5173
 **Tests:**
 ```bash
 cd backend && pip install -r requirements.txt -r requirements-dev.txt
-pytest                                 # 88 tests, no data files needed
+pytest                                 # 90 tests, no data files needed
 ruff check .                           # lint; config in backend/ruff.toml
 python scripts/smoke_test.py           # boots real uvicorn over sample data
 ```
-The suite builds its fixtures in memory rather than reading `backend/data/`, because the generated sample data has no missing values and so exercises none of the flag/degradation logic. Don't "fix" a test by pointing it at the CSVs.
-
-The AI feature works without a key (returns retrieved passages); set `ANTHROPIC_API_KEY` for synthesized answers.
+The suite builds its fixtures in memory, or reads the synthetic CSVs in `backend/tests/fixtures/`, rather than reading `backend/data/` — the generated sample data has no missing values and so exercises none of the flag/degradation logic. Don't "fix" a test by pointing it at the real CSVs.
 
 > **Windows + old PowerShell:** `&&` is rejected — run the commands one per line. See §9.
 
@@ -384,15 +386,25 @@ docker compose up --build
 
 ### Python versions
 
-**Local Python is 3.13; the project targets 3.12.** `pip install -r requirements.txt` fails locally on **scikit-learn** — there's no prebuilt wheel for 3.13 against the pinned version, so pip tries to compile from source and dies in ninja/MSVC.
+Re-measured 2026-11-28; all three figures this section used to carry were wrong.
 
-You don't need the full install locally. Docker builds on `python:3.12-slim`, where wheels exist. Locally you only need enough to generate sample data:
+**Local `python` is 3.14.3; the project targets 3.12.** The old warning here was that
+`pip install -r requirements.txt` died compiling **scikit-learn**. That is moot:
+scikit-learn was only ever needed for the RAG index, and `requirements.txt` is now
+`fastapi`, `uvicorn[standard]`, `pandas`, `numpy` — four packages with wheels
+everywhere.
+
+What does still bite: **3.14 has no pytest installed**, so `python -m pytest` fails with
+`No module named pytest`. Use the venv.
+
+**`backend/myenv/` is a Python 3.12.10 venv** — the project's target version, not a
+stale one. It is gitignored and holds `pandas`, `numpy`, `fastapi`, `pytest` and `ruff`,
+so it is the right interpreter for the suite and for uvicorn:
 ```powershell
-pip install pandas numpy
-python scripts/make_sample_data.py
+backend\myenv\Scripts\python.exe -m pytest
+backend\myenv\Scripts\python.exe -m ruff check .
 ```
-
-**`backend/myenv/` is a Python 3.13 venv** left in the project. It's gitignored, so harmless to the repo. It has `pandas`, `numpy`, `scikit-learn`, `fastapi` and `pytest` installed and is usable for running the test suite and uvicorn directly; just don't treat it as the project's target environment.
+Docker builds on `python:3.12-slim`.
 
 ### Docker
 
@@ -435,7 +447,7 @@ A missing file raises `data.DatasetUnavailable` naming the file and the director
 
 **`build_dataset()` is `lru_cache`d.** The dataset loads once per process, so swapping CSVs has **no effect until the backend restarts.** If your numbers don't change after replacing the data, that's why.
 
-**`IC2022Mission.csv` does not exist.** IPEDS published `IC{year}Mission` for **2004–2007 only**; there is no 2022 equivalent anywhere in the catalog, and the only "mission" hits in the IC2022/HD2022 dictionaries are substrings of "admission". The reference app's claim to index official mission statements from this file therefore cannot be literally true. The RAG feature currently runs on generated text — see §10.
+**`IC2022Mission.csv` does not exist.** IPEDS published `IC{year}Mission` for **2004–2007 only**; there is no 2022 equivalent anywhere in the catalog, and the only "mission" hits in the IC2022/HD2022 dictionaries are substrings of "admission". The reference app's claim to index official mission statements from this file therefore cannot be literally true. This repo's copy was sample-generator output, and **the feature that read it was deleted in Phase 3.5** rather than left running on fabricated text.
 
 **Use the revised files.** IPEDS archives carry both provisional and revised releases (`adm2022.csv` and `adm2022_rv.csv`). Prefer `_rv` (revised September 2024). For the columns this app reads the counts are identical either way.
 
@@ -443,19 +455,30 @@ A missing file raises `data.DatasetUnavailable` naming the file and the director
 
 **Sample data cannot validate the pipeline.** It has no missing values, and its net price is constructed from the same components the app sums into `COA` — so it is circular with the formula it is meant to test. To exercise the flag paths, generate a dataset with realistic missingness.
 
-### AI / RAG feature
+### There is no AI feature — removed 2026-11-17
 
-**It runs without an API key.** `/api/rag/query` returns the retrieved mission passages with a note instead of a synthesized answer. Set `ANTHROPIC_API_KEY` (in `.env` locally, Secret Manager in GCP) to get Claude-generated answers.
+This section used to document the RAG panel's API key, its `sentence-transformers`
+→ TF-IDF fallback, its dead-end on zero similarity and its startup index. **All of it
+is gone.** `app/rag.py`, `backend/index/`, `IC2022Mission.csv` and both `/api/rag/*`
+endpoints were deleted in Phase 3.5; `scikit-learn` and `sentence-transformers` are not
+in `requirements.txt`; `/api/rag/*` returns 404 and a test keeps it that way.
 
-**Retrieval silently falls back to TF-IDF** if `sentence-transformers` isn't installed (it's commented out in `requirements.txt` because it pulls in torch). The response's `mode` field reports which path ran — `sentence-transformers` or `tfidf-fallback`. Retrieval quality differs noticeably, so check `mode` before judging answer quality.
+Kept here because the *reason* outlives the code: the panel's only data source was
+generated text, and presenting it beside real IPEDS figures was the worst bug this
+project has had. `CLAUDE.md` §2 is the rule that came out of it.
 
-**TF-IDF can dead-end.** If a question shares no vocabulary with the scoped missions, similarity is 0, the `sims[i] <= 0` guard drops every candidate, and the user sees "No relevant mission statements found" even though those colleges do have missions. Real embeddings wouldn't do this.
-
-**The index is built at startup** and persisted to `INDEX_DIR`. `/api/rag/status` reports `index_ready` and `api_key_set`.
+The practical consequence for anyone picking this up: **the app needs no API key and the
+deploy needs no secret.** `secretmanager.googleapis.com` is deliberately absent from
+Terraform and there is no `secretKeyRef` in any manifest.
 
 ### Secrets & ignored paths
 
-Never commit or log: `.env`, `backend/data/`, `backend/index/`, `backend/myenv/`, `frontend/node_modules/`. All are already in `.gitignore` — keep it that way. `ANTHROPIC_API_KEY` comes from the environment or a Kubernetes secret, never source.
+Never commit or log: `.env`, `backend/data/`, `backend/index/`, `backend/myenv/`,
+`frontend/node_modules/`, `*.tfstate`, `tfplan*`. All are already in `.gitignore` — keep
+it that way, and remember the repo is **public**. `backend/index/` no longer gets
+generated, but the ignore rule stays. There is no `ANTHROPIC_API_KEY` in this project any
+more; if one ever returns it comes from the environment or a Kubernetes secret, never
+source.
 
 ### Git
 
@@ -463,27 +486,51 @@ Never commit or log: `.env`, `backend/data/`, `backend/index/`, `backend/myenv/`
 
 The repo exists and is pushed to github.com/HasanZaidi1980/merit-aid-app on `main`.
 
-### Cloud (not yet exercised)
+### Cloud — deployed and exercised since 2026-11-20
 
-Nothing has been deployed yet, so none of the GCP steps are battle-tested. Three things to remember when you get there:
+This used to read "nothing has been deployed yet." It has been live for eight days:
+`https://merit-aid-finder.com/` on GKE with a Google-managed certificate, and
+`http://136.81.186.158/` still serving as a certificate-free fallback. `DEPLOYMENT.md`
+owns the steps; what the old warnings turned into:
 
-- **The backend manifest mounts an `emptyDir` for data**, so the pod boots with no CSVs and `/api/meta` will fail while `/api/health` still passes. Fix before deploying.
-- **GKE plus a load balancer bills continuously.** Run the teardown in `DEPLOYMENT.md` (`kubectl delete -f deploy/k8s/` then `terraform destroy`) when a demo is done.
-- **Delete the load balancer before `terraform destroy`**, or the destroy can hang on resources the Ingress still holds.
+- **The `emptyDir` problem was real and is solved by an init container**, which copies
+  the six CSVs out of `gs://merit-aid-ipeds-2026/` on every pod start. A deleted backend
+  pod comes back serving data — verified.
+- **It bills continuously, and the figure is now measured, not modelled:** $17.71 over
+  2026-11-01→27, about $2.53/day. Teardown is `kubectl delete -f deploy/k8s/` then
+  `terraform destroy`, **never** a billing change — five-plus projects share that billing
+  account.
+- **Teardown order is still written from the resource graph, not from having run it.**
+  Stated as untested in `DEPLOYMENT.md` and tracked in `PROJECT_STATE.md` §9.
+- **The health check must point at an `/api/` path.** nginx's SPA catch-all answers 200
+  for anything else, so a probe on `/` is green with the backend dead. This cost real
+  time twice — once as a 502 on first deploy, once as an uptime check that could not
+  fail.
 
 ---
 
 ## 10. Known gaps, risks & things to verify
 
 1. **Scoring fidelity** — the Value Score/percentile logic is reconstructed; confirm it's statistically sound (NaN handling in percentile ranks, ties, whether equal weighting is defensible) and matches the intended definition. §6 tracks resolved vs open.
-2. **COA construction** — `COA` is summed from tuition + charge components when present, else falls back to tuition. Verify this matches how net price is measured, so `Discount` and `Aid Share` are apples-to-apples. This is §6's top open item.
-3. **Reference app showed intermittent `502`s** on `/api/*` — worth reproducing under load; check backend startup time, resource limits, readiness probes. The likely cause is in the manifests, not the code: see §9 Cloud and `PROJECT_STATE.md` Phase 7.
-4. **Test coverage is partial** — `backend/tests/test_scoring.py` covers scoring, the flag split and net-price coalescing (9 tests). Still missing: `data.py` load/merge/clean, API tests for malformed params, and the RAG endpoint with and without a key.
-5. **RAG fallback** — if `sentence-transformers` isn't installed it silently uses TF-IDF; retrieval quality differs. Confirm which is intended and make it explicit. See §9.
-5a. **The RAG feature has no real data source, and is currently broken.** `IC2022Mission.csv` does not exist — IPEDS stopped publishing mission statements after 2007 (§9). The 2007 file covers only **36.2%** of the 2022 universe (690/1907), skewed against publics (26.9% vs 41.5% private nonprofit), with just **36 of the top 100** by Value Score carrying any text. Separately, `backend/index/mission_index.npz` was built from the sample CSV, so it holds UNITIDs 100000–100299 against real shortlist IDs of 150k–250k — every query returns nothing. See `PROJECT_STATE.md` Phase 4 for the recommended resolution.
-6. **Frontend bundle is large** (Plotly). Fine for a demo; could be code-split.
-7. **No error states in the UI** — `getMeta()` has no `.catch()`, so a backend failure leaves the page on a permanent "Loading…" with no retry. Given the known 502 risk, this is the most likely failure a real user would hit.
-8. **Percentage scaling** — admissions/graduation rates are divided by 100 only when values look like percentages; check this heuristic against the real IPEDS files.
+2. ~~**COA construction**~~ — **closed in Phase 3.** `COA` is no longer hand-summed: it is recovered from the identity IPEDS itself nets against, by adding the published average grant for the $75k–$110k Title IV cohort back onto that cohort's net price. Negative discounts went **459 → 0**. §6 has no open items left; `FORMULAS.md` §3 is the system of record.
+3. **Reference app showed intermittent `502`s** on `/api/*` — still not reproduced under load against the reference app. The hypothesis was half right: **this** app's own 502 on `/api/*` came from the manifests, and Phase 8 fixed it with a `BackendConfig` health check on `/api/health` plus NEGs on a VPC-native cluster. See §9 Cloud and `PROJECT_STATE.md` **Phase 8** (Phase 7 is the IPEDS 2023-24 upgrade; this reference went stale when the phases were renumbered).
+4. ~~**Test coverage is partial**~~ — **closed in Phase 6.** 90 tests now: `test_scoring.py`
+   (scoring, the flag split, net-price coalescing), `test_phase3.py`, `test_merit_policy.py`,
+   `test_data_pipeline.py` (the real `data.py` read path against synthetic fixture CSVs) and
+   `test_api.py` (27 tests over all five endpoints, including malformed params). `ruff` and
+   `pytest` run in CI on every push.
+5. ~~**RAG fallback**~~ and ~~**the RAG feature has no real data source**~~ — both moot: the
+   feature was deleted in Phase 3.5. The measurement that killed it is worth keeping, since
+   it is the reason not to resurrect it from the 2007 file: `IC2007Mission` reaches only
+   **36.2%** of the 2022 universe (690/1,907), skewed against publics (26.9% vs 41.5%
+   private nonprofit), with just **36 of the top 100** by Value Score carrying any text.
+6. **Frontend bundle is large** (Plotly, 4.8 MB / 1.4 MB gzipped). Fine for a demo; could be
+   code-split. Deferred on purpose — `PROJECT_STATE.md` §9 carries the cost/benefit.
+7. ~~**No error states in the UI**~~ — **closed in Phase 5** (2026-11-25). Both fetches now
+   distinguish *nothing answered* from *answered and said no*, quote the server's own
+   message and offer retry; a filter matching nothing says so separately. Verified on the
+   live site by scaling the backend to zero.
+8. ~~**Percentage scaling**~~ — **closed in Phase 3.** The `max > 1.5` heuristic is gone; scaling is declared per column from the dictionary and the result is verified into 0..1. §4 Cleaning and `FORMULAS.md` §7 have it.
 
 ---
 
@@ -506,14 +553,13 @@ Task *ideas*, not a sequenced plan — `PROJECT_STATE.md` owns the roadmap.
 - Make scoring weights configurable and documented; expose them in `/api/meta`.
 - Harden error handling and input validation on the API; return helpful messages instead of 500s.
 - Add caching / precomputation so filtering is instant on the full dataset.
-- Improve RAG (chunking long missions, showing similarity scores in the UI, citing sources inline).
 - Code-split the frontend bundle; add loading/empty/error states everywhere.
 - Add CI (lint + tests) and a Makefile / task runner.
 
 **Guardrails**
 - Keep the API contract in `observed-api-contract.md` stable unless there's a clear reason to change it (the frontend depends on it).
-- The `ANTHROPIC_API_KEY` must never be committed or logged; it comes from env / a K8s secret.
-- Don't commit real IPEDS data or the generated index (already git-ignored).
+- Don't commit real IPEDS data, Terraform state or plans (all already git-ignored). The repo is **public**: anything committed is visible permanently, including in history.
+- No secret exists in this project any more — see §9. Don't reintroduce one casually.
 
 ---
 
@@ -525,7 +571,7 @@ Task *ideas*, not a sequenced plan — `PROJECT_STATE.md` owns the roadmap.
 | Inputs, cleaning, COA construction, scaling | `backend/app/data.py` |
 | Default filter values | `backend/app/config.py` (`DEFAULTS`) |
 | Fields exposed by the API | `backend/app/main.py` (`ROW_FIELDS`) |
-| The 8 expected filenames (e.g. a data-year upgrade) | `backend/app/config.py` (`FILES`) **and** `backend/scripts/make_sample_data.py` |
+| The 6 expected filenames (e.g. a data-year upgrade) | `backend/app/config.py` (`FILES`) **and** `backend/scripts/make_sample_data.py` |
 
 Changing `ROW_FIELDS` or renaming a column is a **breaking API change** — the frontend reads these names directly. See `observed-api-contract.md`.
 
@@ -542,21 +588,26 @@ merit-aid-app/
   HANDOFF.md                current status + how Claude Code and Cowork split the work
   README.md                 how to run
   ANALYSIS.md               what the live reference app is + cloud/hosting findings
-  observed-api-contract.md  exact endpoints + the 25-field schema this app returns
-  DEPLOYMENT.md             GCP deploy steps + teardown
+  observed-api-contract.md  exact endpoints + the 27-field schema this app returns
+  FORMULAS.md               every derived number and why — the system of record
+  CLAUDE.md                 working rules for both agents
+  DEPLOYMENT.md             GCP deploy steps, cost, monitoring, domain + HTTPS, teardown
   docker-compose.yml
   backend/
-    app/{config,data,scoring,merit_policy,education,rag,main}.py
-    scripts/make_sample_data.py
-    tests/test_scoring.py       scoring + flag-split tests (in-memory fixtures)
-    tests/test_merit_policy.py  merit-policy flagging + education summaries
-    conftest.py  requirements.txt  requirements-dev.txt  Dockerfile
+    app/{config,data,scoring,merit_policy,education,main}.py
+    scripts/{make_sample_data,smoke_test}.py
+    tests/test_scoring.py        scoring + flag-split tests (in-memory fixtures)
+    tests/test_phase3.py         COA identity, rate scales, Value Score weights
+    tests/test_merit_policy.py   merit-policy flagging + education summaries
+    tests/test_data_pipeline.py  the real data.py read path, over tests/fixtures/
+    tests/test_api.py            all five endpoints via TestClient
+    conftest.py  requirements.txt  requirements-dev.txt  ruff.toml  Dockerfile
   frontend/
     src/{App.jsx,Plot.jsx,api.js,main.jsx,styles.css}
     src/education/{glossary,valueScore,format}.js
     src/components/{Sandbox,Compare,Explain,DistStrip,MeritNote,TradeOffs}.jsx
     package.json  vite.config.js  index.html  nginx.conf  Dockerfile
   deploy/
-    terraform/{main,variables,outputs}.tf
-    k8s/{backend,frontend,ingress}.yaml
+    terraform/{main,variables,outputs}.tf   + terraform.tfvars (tracked; no secrets)
+    k8s/{backend,frontend,ingress,pdb,certificate}.yaml
 ```

@@ -58,9 +58,13 @@ is that its numbers are real; a speculative figure is worse than no figure.
   `COMPONENTS_USED` exist for this. Extend them instead of quietly dropping or fudging.
 - **Sample data must never be mistaken for real.** `make_sample_data.py` output is
   synthetic; any analysis or screenshot drawn from it must say so.
-- **Known-untrue content is a bug.** The mission text currently shipped in
-  `IC2022Mission.csv` is generated, not IPEDS — IPEDS stopped publishing mission
-  statements after 2007. The RAG panel must not present it as real.
+- **Known-untrue content is a bug.** This rule was written while `IC2022Mission.csv`
+  was still shipping generated text that the RAG panel presented as IPEDS mission
+  statements. **Both are gone** — the file and the panel were removed in Phase 3.5
+  (2026-11-17), IPEDS having published no mission file since 2007, and
+  `test_the_removed_rag_endpoints_stay_removed` keeps the endpoints from coming back.
+  The rule stands on its own: a figure or a label the source does not support is a bug,
+  not a cosmetic issue, whatever feature it sits behind.
 
 Record the survey year of every source. SFA is 2021-22; IC, ADM and the derived files are
 2022-23. Mixing years is sometimes unavoidable — say so where it shows.
@@ -102,7 +106,7 @@ leave the tree in a committable state at the end of a turn.
 | `HANDOFF.md` | Where things stand right now. |
 
 Run `cd backend && pytest` **and** `ruff check .` before reporting a change complete
-(88 tests; both run in CI on every push, so a skipped lint is a red build on `main`).
+(90 tests; both run in CI on every push, so a skipped lint is a red build on `main`).
 Neither needs `backend/data/`: the suite runs on in-memory fixtures and the synthetic
 CSVs in `backend/tests/fixtures/`, which are test input and never a data fallback.
 `python scripts/smoke_test.py` boots a real server over generated sample data when a

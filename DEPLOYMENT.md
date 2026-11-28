@@ -356,13 +356,36 @@ Two things in that table are worth keeping:
 If an incident ever does need closing sooner, that is a manual close in the Console —
 there is no gcloud command for it.
 
-> **What this test can and cannot prove.** It proves the policy fired, that the payload
-> identified the right check, and that the email channel was attached to the policy when
-> it fired. It does **not** prove an email reached an inbox — Cloud Monitoring exposes no
-> per-channel delivery status, and there is no monitoring-notification log in this project
-> (`gcloud logging logs list` shows only GKE, audit and node logs). The last link in the
-> chain has to be confirmed by the person who owns the mailbox, and Gmail does sometimes
-> file these under spam.
+> **What this test proved, and what had to be confirmed by hand.** The cloud side proves
+> the policy fired, that the payload identified the right check, and that the email
+> channel was attached when it fired. It cannot prove an email reached an inbox — Cloud
+> Monitoring exposes no per-channel delivery status, and there is no
+> monitoring-notification log in this project (`gcloud logging logs list` shows only GKE,
+> audit and node logs). So the mailbox owner checked, and **the mail arrived.**
+
+**✅ Delivery confirmed by the recipient, 2026-11-28.** Four emails, all naming policy
+`merit-aid: site not answering`, check
+`merit-aid-decoy-delivery-test-FbTVeNGhksM`, host `136.81.186.158`:
+
+| | |
+|---|---|
+| 2 × "Alert firing" | the open notifications |
+| 2 × "Alert recovered" | reporting `duration: 9 mins 52 secs` and `10 mins 33 secs` |
+
+Three things that settles:
+
+- **The channel needed no verification click.** An email channel created with
+  `gcloud alpha monitoring channels create` delivered immediately, which is why
+  `verificationStatus` being absent from the API did not matter in the end. The
+  Console's "Send test notification" was never needed. Worth knowing because the
+  absent field invites the opposite conclusion.
+- **The measured lifecycle was right and the configuration was misleading.** The
+  recipient's own durations — 9m52s and 10m33s — corroborate a self-close in minutes,
+  not the 30-minute `autoClose` ceiling the policy's config suggests.
+- **The runbook reaches a phone.** The policy's documentation renders in the email body,
+  so the first steps (`kubectl get pods -o wide`, `curl .../api/meta`) are readable
+  without a laptop. That is the argument for keeping the runbook *in the policy* rather
+  than only in this file.
 
 ## Verifying a deploy
 

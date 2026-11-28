@@ -149,7 +149,10 @@ so it is a per-recipient average, while `GIS4A42 == GIS4T42 / GIS4N42` is per-co
 **Can it be fixed?** No. SFA2122 was searched for an institution-only grant figure
 broken out by income band: the `IGRNT_*` family is institution-only but all-income, and
 the `GIS4*`/`GRN4*` family is band-specific but all-source. **No variable is both**, and
-none of the 332 SFA variables mentions need, non-need or merit at all.
+none of the 331 substantive SFA variables mentions need, non-need or merit at all.
+(`SFA2122.csv` has 663 columns: `UNITID`, 331 variables, and one `X` imputation flag
+per variable. Counted from the header 2026-11-28, which is why "663 columns" and "331
+variables" both appear in these docs and do not disagree.)
 
 **How big is it?** Institution-only aid *exceeds* all-source aid at **527 of 1,907
 colleges (27.6%)** — arithmetically impossible if the two described the same students,

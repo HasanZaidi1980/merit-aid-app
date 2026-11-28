@@ -75,7 +75,7 @@ npm run dev                                 # http://localhost:5173 (proxies /ap
 ```bash
 cd backend
 pip install -r requirements.txt -r requirements-dev.txt
-pytest                                      # 88 tests, no data files required
+pytest                                      # 90 tests, no data files required
 ruff check .                                # lint (config: backend/ruff.toml)
 python scripts/smoke_test.py                # boot real uvicorn over sample data
 ```

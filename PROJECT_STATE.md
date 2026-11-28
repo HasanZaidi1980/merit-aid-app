@@ -1,20 +1,27 @@
 # Project State — Merit Aid Finder
 
-**Last updated:** 2026-10-28 · **Branch:** `main` @ `2d008fb` · **Remote:** github.com/HasanZaidi1980/merit-aid-app
+**Last updated:** 2026-11-28 · **Branch:** `main` @ `467d6f0` · **Remote:** github.com/HasanZaidi1980/merit-aid-app
 
 This is the single source of truth for *where the project stands* and *what remains*.
 It deliberately does not restate architecture, formulas, or environment traps — it
 points at the doc that owns each. Update this file when a phase moves; update the
 owning doc when a fact changes.
 
+**Where to look:** §1 for status, **§5 for the phases** (all closed), **§9 for what was
+deferred and why** — the costs not taken, the names not resolved, the data year not
+adopted. §9 is the one place deferred work is listed; before §9 existed these lived
+only inside phase narratives.
+
 | Doc | Owns |
 |---|---|
 | **PROJECT_STATE.md** | ← this file. Status + the road to completion. |
 | `HANDOFF.md` | Who works on this (Claude Code / Cowork split), guardrails, applied fixes. |
 | `PROJECT_BRIEF.md` | Architecture, data pipeline, how to run, **the formulas** (§5-§6), **environment gotchas** (§9), task ideas. |
-| `observed-api-contract.md` | The API contract and 25-field row schema. |
+| `FORMULAS.md` | **Every derived number and why** — the system of record for the arithmetic. |
+| `observed-api-contract.md` | The API contract and 27-field row schema. |
 | `ANALYSIS.md` | What the reference app is and what was observable from outside. |
-| `DEPLOYMENT.md` | GCP deploy steps and teardown. |
+| `DEPLOYMENT.md` | GCP deploy steps, billed cost, monitoring, domain + HTTPS, teardown. |
+| `CLAUDE.md` | Working rules both agents follow before any analysis or change. |
 
 ---
 
@@ -29,8 +36,8 @@ owning doc when a fact changes.
 | RAG / AI | 🗑️ **Removed 2026-11-17** | It ran on fabricated data. `IC2022Mission.csv` was sample-generator output sitting among the real IPEDS files; IPEDS has published no mission file since 2007. |
 | Scoring logic | ✅ Validated on real data | 10 issues resolved + tested; **none open** (see `PROJECT_BRIEF.md` §6). Formulas in `FORMULAS.md`. |
 | Merit vs need-based aid | ✅ CDS-sourced across the shortlist | The 26-college hand roster was **wrong for 5 of them**; now read from each college's own CDS H2A with provenance, a year, and an expiry. **Default top 50: 50 attempted, 23 resolved**; 24 of 1,907 dataset-wide. A full crawl was measured at ~38% and rejected — see Phase 4. |
-| Tests | ✅ 88 tests, in CI | Scoring, the flag split, net-price coalescing, COA basis, rate scales, weights, merit policy, the year on the row, verdict expiry — plus (Phase 6) the real `data.py` read path against a synthetic fixture dataset, all five endpoints via `TestClient`, and a smoke test that boots uvicorn. `ruff` + `pytest` + smoke run on every push. |
-| **Real data** | ✅ **Installed & validated** | Real IPEDS 2022-23: 1,907 colleges (726 public / 1,095 private nonprofit / 86 for-profit). 5 of 5 reference metrics match. |
+| Tests | ✅ 90 tests, in CI | Scoring, the flag split, net-price coalescing, COA basis, rate scales, weights, merit policy, the year on the row, verdict expiry — plus (Phase 6) the real `data.py` read path against a synthetic fixture dataset, all five endpoints via `TestClient`, and a smoke test that boots uvicorn. `ruff` + `pytest` + smoke run on every push. |
+| **Real data** | ✅ **Installed & validated** | Real IPEDS 2022-23: 1,907 colleges (726 public / 1,095 private nonprofit / 86 for-profit). **4 of 5 reference metrics match exactly** — `colleges_in_dataset`, `net_price_min`, `net_price_max`, `sat_coverage`. The fifth, `median_aid_share`, was **retired as a target** in Phase 3, not matched: 0.3184 was computed on the reference app's own understated COA. See Phase 2. |
 | Error handling | ✅ Done | Server: bad params get a 4xx naming them, a missing dataset a 503 naming the file. UI: both fetches distinguish *nothing answered* from *answered and said no*, quote the server's own message, and offer retry; a filter that matches nothing says so separately. Verified on the live site by scaling the backend to zero. |
 | Deployment | ✅ **Live 2026-11-20**, reviewed 2026-11-27 | **`https://merit-aid-finder.com/`** (TLS added 2026-11-28), with `http://136.81.186.158/` still serving as the certificate-free fallback and no redirect between them. **Static IP** (reserved 2026-11-25), digest-pinned images, PDBs, two uptime checks + alerting, non-root backend, GKE zonal cluster, 2 Spot e2-medium nodes, 2 replicas per service on separate nodes, data fetched from GCS on pod start. **Billed $17.71 for 2026-11-01→27, ≈$2.53/day** — read from Billing → Reports, not modelled; the zonal-cluster credit *is* applying. Teardown cycle in `DEPLOYMENT.md`; **still running for the demo**. |
 
@@ -63,7 +70,7 @@ Confirmed by running it, not by reading it:
   frontend root serves the built bundle (HTTP 200, `text/html`).
 - **A deleted backend pod comes back serving data** — the replacement re-fetched all
   six CSVs from the bucket and reported the same 1907 / 2200 / 63997 / 985.
-- `pytest` — **88 passing**, from a clean checkout with no `backend/data/` present.
+- `pytest` — **90 passing**, from a clean checkout with no `backend/data/` present.
 - `ruff check .` — clean.
 - `python scripts/smoke_test.py` — real uvicorn over generated sample data: boots,
   answers all three endpoints, refuses `top_n=-1` with a 422 and an unknown filter
@@ -79,13 +86,15 @@ Confirmed by running it, not by reading it:
    reconstructed from the identity IPEDS nets against, rate scaling is declared per
    column rather than guessed, equal weighting was tested and kept with its
    influence measured, and weights are configurable via `VALUE_WEIGHTS`.
-3. **No error state anywhere in the UI.** `getMeta()` has no `.catch()`; a failed call
-   leaves `meta` null and the page renders "Loading…" forever.
+3. ~~**No error state anywhere in the UI.**~~ Closed in Phase 5 (2026-11-25). `getMeta()`
+   and `getColleges()` both catch now, distinguish *nothing answered* from *answered and
+   said no*, quote the server's own message and offer retry; a filter matching nothing
+   says so separately. Verified on the live site by scaling the backend to zero.
 4. ~~**RAG runs on TF-IDF.**~~ Moot — the whole feature was removed in Phase 3.5.
    `IC2022Mission.csv` was sample-generator output, and IPEDS has published no
    mission file since 2007 (`IC2022Mission.zip` → 404, `IC2007Mission.zip` → 200).
 5. ~~**Thin test coverage.**~~ Closed in Phase 6: `data.py` and all five endpoints are
-   covered, 88 tests, running in CI on every push.
+   covered, **90 tests**, running in CI on every push.
 6. ~~**Deployment never exercised.**~~ Closed in Phase 8 — deployed 2026-11-20 and
    verified live. The 502 hypothesis was right about the cause and incomplete about the
    fix: the NEG annotation is necessary but the health check also has to be pointed at
@@ -114,10 +123,12 @@ Settled. Don't relitigate without a reason.
   need-based and merit aid and IPEDS publishes no split, so the claim was simply
   false. The wire field stays `MGI` for contract compatibility; every label reads
   "Grant ÷ Tuition" (`PROJECT_BRIEF` §5.1).
-- **`MERIT_POLICY` of `unknown` means *unchecked*, never "awards merit aid".** 26 of
-  1,907 colleges have been checked. The column is a string, not a bool, so there is
-  no value that could be misread as a positive finding.
-- **`exclude_no_merit` is opt-in.** Defaulting it on would imply the other 1,881
+- **`MERIT_POLICY` of `unknown` means *unchecked*, never "awards merit aid".** **56 of
+  1,907 colleges have been attempted and 24 resolved**; the other 32 were looked at and
+  could not be read, which `MERIT_POLICY_STATUS` separates from the 1,851 nobody has
+  looked at. The column is a string, not a bool, so there is no value that could be
+  misread as a positive finding.
+- **`exclude_no_merit` is opt-in.** Defaulting it on would imply the other **1,883**
   colleges had been checked and cleared.
 - **The merit-policy flag affects no score.** It is a fact about the college, not a
   measurement of it, so it sits in neither flag column and never moves a ranking.
@@ -136,10 +147,10 @@ Phases are ordered by dependency. Each has a **Done when** you can actually chec
 
 The app is meaningless on 300 synthetic colleges. The reference app had 1,907 real ones.
 
-- [x] Download the 7 files from the [IPEDS Data Center](https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx) (complete data files, CSV).
+- [x] Download the files from the [IPEDS Data Center](https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx) (complete data files, CSV). **This said "the 7 files" and only 6 of them exist** — the seventh, `IC2022Mission.csv`, was never downloadable: `IC2022Mission.zip` returns 404 and IPEDS published no mission file after 2007. The copy in `backend/data/` was sample-generator output, which is what Phase 3.5 found. Corrected 2026-11-28.
 - [x] ~~Resolve the `SFA2122_P1` / `_P2` question~~ — IPEDS publishes **one** `SFA2122`
       file; no P1/P2 split has ever existed. `config.py` and `data.py` now read one file.
-- [x] ~~Verify column-name case~~ — all seven files ship UPPERCASE headers; no change needed.
+- [x] ~~Verify column-name case~~ — **true of this archive, and not a guarantee.** All six files in `merit-aid-data.zip` ship UPPERCASE headers, so an exact-case lookup works on it. That is normalisation in the archive, not a property of IPEDS: the 2023-24 download ships `HD2023.csv` next to `adm2023.csv` in the same zip — verified against the extracted 2023-24 archives on 2026-11-28. `data.py` resolves filenames case-insensitively now (ported from the Phase 7 branch, `7d153f5`), and strips a UTF-8 BOM from headers for the same reason.
 - [x] Placed in `backend/data/` from the `_rv` (revised Sept 2024) releases. Not committed.
 - [x] **Net price was dropping all 726 public universities** — `NPT442` is private-only.
       Fixed in `54a0611`; see `PROJECT_BRIEF.md` §6 Resolved.
@@ -477,6 +488,9 @@ filters that legitimately matched nothing. Both now say which, on the live site.
       against a live site days before a demo, in exchange for a first-load improvement
       that is invisible on a second visit. Worth doing after the demo.
 
+      *This is the only open checkbox in a closed phase. It stays here — Phase 5 owns
+      it — and is cross-referenced from §9 so it is findable without reading the phase.*
+
 **Done when:** killing the backend produces a visible, recoverable error in the UI.
 **Met**, verified against the live site rather than localhost — `kubectl scale
 deploy/backend --replicas=0` while the page was open and in use, then a filter change:
@@ -775,7 +789,7 @@ each service behind a Google Cloud load balancer. Every claim below was checked 
 
 - [ ] **Tear down when the demo is over.** Still running on purpose. The cycle,
       the order and the reason billing must never be switched off are written into
-      `DEPLOYMENT.md`.
+      `DEPLOYMENT.md`. Tracked with the rest of the deferred work in §9.
 
 **Done when:** the external IP serves the app and `/api/*` survives a pod restart.
 **Met**, both verified live.
@@ -876,7 +890,7 @@ gcloud is which resource each SKU belongs to.
 - [ ] **Teardown verified** — deliberately *not* done. The stack is up for the demo,
       and the teardown order in `DEPLOYMENT.md` is written from the resource
       dependencies rather than from having run it. That is stated there as untested,
-      and it stays stated until someone runs it.
+      and it stays stated until someone runs it. §9 carries what HTTPS added to it.
 
 ### HTTPS and a custom domain ✅ *decided and shipped 2026-11-28*
 
@@ -986,6 +1000,18 @@ never fire** — which is exactly the mangled-path bug from Phase 10 and the
 Attached with `--add-notification-channels`, never `--set-notification-channels`: `--set`
 replaces the list and would have dropped the Pub/Sub channel, which is the only witness
 that makes delivery verifiable by anyone without inbox access.
+
+**✅ The mail arrived — confirmed by the recipient, 2026-11-28.** This was the last
+caveat on the monitoring work and it is now closed by observation rather than inference.
+Four emails on the decoy incident: two "Alert firing", two "Alert recovered", the
+recovered pair reporting `duration: 9 mins 52 secs` and `10 mins 33 secs`. Three
+consequences: **no verification click was needed** (the channel delivered immediately,
+which is why `verificationStatus` being absent from the API turned out not to matter, and
+the Console's "Send test notification" was never used); the recipient's own durations
+**corroborate the measured self-close in minutes** over the 30-minute `autoClose` ceiling
+the config implies; and **the policy's runbook renders in the email body**, so
+`kubectl get pods -o wide` and `curl …/api/meta` reach a phone. That last one is the
+argument for keeping a runbook in the policy rather than only in `DEPLOYMENT.md`.
 
 **Delivery proven rather than assumed, and it took ~292 seconds.** A decoy check on
 `/api/nope` (a real 404; the live site never involved) tripped the policy, and the
@@ -1122,13 +1148,15 @@ rather than by reading the manifest back.
       a monitor that cannot observe the failure it exists for. Only an `/api/` path
       works, which is what the check uses now.
 
-      **One step left for a human:** there is no email channel, because adding one
-      means putting an address into cloud config. One line adds it:
-      `gcloud alpha monitoring channels create --display-name="me" --type=email
-      --channel-labels=email_address=YOU@example.com`, then attach it with
-      `gcloud alpha monitoring policies update 6020692583677610040
-      --add-notification-channels=…`. Until then incidents are visible in
-      Monitoring → Alerting but nobody is told.
+      **One step was left for a human — ✅ done 2026-11-28.** What Phase 10 found, kept
+      because the gap is the point: the alerting worked and *nobody was told*, because
+      adding an email channel means putting an address into cloud config, which a public
+      repo cannot hold. Incidents were visible in Monitoring → Alerting and nowhere else.
+      Closed the next day — channel `15116863192913042102` is attached to the policy
+      beside the Pub/Sub one, and four real emails arrived (two firing, two recovered).
+      **See "A human is finally told when it breaks" above** for the channel, the
+      one-policy finding and the measured incident lifecycle; `DEPLOYMENT.md` →
+      Monitoring → Who gets told has the commands. The address is in cloud config only.
 
 - [x] **The backend no longer runs as root** *(2026-11-27)*. It had been uid 0 for a
       week with no reason to be: it reads two directories and binds a port above 1024.
@@ -1343,17 +1371,31 @@ in the bucket.
 | Real IPEDS column names differ from the hardcoded ones | Backend won't start | Phase 1 verification step; report, don't silently rename |
 | ~~`COA` understates the real cost basket~~ | ~~Biases `DISCOUNT` and `AID_SHARE`~~ | ✅ **resolved Phase 3** — COA recovered from the published net-price identity |
 | GKE Ingress health-checks `/` | 502s on `/api/*` with the site up | Phase 8 — fix manifests before first deploy |
-| `getColleges` failure is invisible to users | Empty table, no explanation | Phase 5 — the `/api/meta` path is fixed, this one is not |
+| ~~`getColleges` failure is invisible to users~~ | ~~Empty table, no explanation~~ | ✅ **resolved in Phase 5** (2026-11-25) — both fetches now report the failure, quote the server's message and offer retry; verified live by scaling the backend to zero |
 | ~~Curated need-only list is unverified~~ | ~~A college wrongly labelled "need-based only"~~ | ✅ **resolved 2026-11-17** — verified against CDS H2A; 5 of 26 were wrong and are corrected |
-| GCP left running after the demo | Continuous billing | Phase 9 teardown; `DEPLOYMENT.md` has the commands |
+| GCP left running after the demo | Continuous billing — **measured at $2.53/day** | Teardown commands in `DEPLOYMENT.md`; tracked in §9. Up deliberately for the presentation |
 | Two agents editing one file | Lost work | `HANDOFF.md` — announce files before editing |
 
 ---
 
 ## 8. Recent history
 
+Phases 3 through 10 are not in this table — it was written in October and stopped
+there. The authoritative history is `git log`; what follows is the shape of it.
+
+**Since 2026-11-10** (newest first): the lifecycle correction and monitoring channel
+(`467d6f0`, `d1f1e5c`), this handoff rewrite (`b89790e`), HTTPS + the billed cost +
+Phase 7 closed unadopted (`93e3033`), the two IPEDS loader fixes ported from the Phase 7
+branch (`7d153f5`), then Phase 10's production review, Phase 9, Phase 8's GCP deploy,
+Phase 6's test suite, Phase 4's CDS merit sourcing, Phase 3.5's removal of the RAG panel
+and Phase 3's scoring closure. Each has its own section in §5.
+
 | Commit | What |
 |---|---|
+| `467d6f0` | Monitoring: measure the incident lifecycle, and correct what I predicted |
+| `d1f1e5c` | Monitoring: a human is told now, and the delivery was proven not assumed |
+| `93e3033` | HTTPS on a real domain, the billed cost, and Phase 7 closed unadopted |
+| `7d153f5` | Port the two IPEDS loader fixes from the Phase 7 branch to main |
 | `2d008fb` | Merit-aid correction (relabel + need-only flag) and the education section |
 | `55bfaf1` | Record real-data validation: phases 1-2 complete |
 | `54a0611` | Read one SFA file and include public universities in net price |
@@ -1368,3 +1410,100 @@ Earlier in the reconstruction (pre-git), four scoring issues were found and fixe
 `fill_value=NaN` no-op in Value Score, the post-filter MGI median, the always-true
 `COA_COMPLETE`, and `/api/meta` reporting a median the filter doesn't use. All four are
 recorded in `PROJECT_BRIEF.md` §6 Resolved and covered by tests.
+
+---
+
+## 9. Future items — deferred, with the reasoning
+
+**Every phase is closed.** Nothing below is unfinished work in the app's behaviour; the
+numbers are right and the site is up. These are things that were *decided against for
+now*, and the decision is the part worth keeping — each entry says what it costs or
+buys, what it requires, and why it has not been done.
+
+**The common reason:** the stack is up for a presentation. Three of these recreate the
+node pool or mutate the control plane, which trades a known-good cluster for a saving
+measured in single-digit dollars. That is the wrong trade this week and the right one
+the week after.
+
+Costs below are **billed figures from Billing → Reports for 2026-11-01→27** (a 7-day
+window, the cluster having existed since 2026-11-20) scaled to a month where marked.
+Nothing here is modelled from a price list. `DEPLOYMENT.md` → Cost has the SKU
+attribution.
+
+### Cost — the three savings left on the table
+
+| Item | Saves | Requires | Why not yet |
+|---|---|---|---|
+| **Node boot disks 100 GB → 32 GB** | **~$13/month** — the largest single saving available anywhere in this deployment, more than the load balancer costs | `disk_size_gb = 32` on the node pool in `deploy/terraform/main.tf`, then **node-pool recreation** | GKE's default is 2 × 100 GB pd-balanced and was never chosen — it billed **$4.54** of the $17.71 week, the biggest line item. Recreating the node pool rolls every pod. Safe, routine, and not worth doing days before a demo. |
+| **Trim the managed-Prometheus component scope** | **~$7/month** (billed **$1.83** for the week, 30,422,607 samples ingested) | Narrow `enableComponents` on the cluster's managed collection — a **control-plane mutation** | Eleven groups are on by default, including **DCGM** (GPU metrics) and **JOBSET** on a cluster that has neither. This is the one line that scales with nothing but time: it grows with pods and with how long the cluster exists, independent of traffic. Left alone because the alerting built on this cluster is what the demo relies on to notice a failure. |
+| **Private nodes** | **$0.82** for the week, ~$3.50/month (scaled, not billed at that figure) | `enable_private_nodes` on the node pool, plus Cloud NAT for egress → **node-pool recreation** | Both nodes hold public addresses (`35.254.57.66`, `34.72.97.73`) that nothing needs: external traffic reaches the pods through the NEGs, never the node IPs. This was mis-attributed at first to the reserved `merit-aid-ip`, which does **not** bill while attached — the external-IP line is the nodes. Smallest of the three savings and the largest change, since it adds a NAT gateway that bills on its own. |
+
+### Unmeasured, and the measurement is what's missing
+
+- **Forwarding-rule marginal cost of HTTPS.** Expected **$0**, worst case **$7.30/month**.
+  Adding the certificate grew the load balancer a second (HTTPS) forwarding rule beside
+  the HTTP one. The SKU to watch is **"LB Forwarding Rule Minimum Global"**, which was
+  **$4.07** for the HTTP-only week. Google's minimum covers the first five rules, so two
+  rules should cost the same as one — but that is read from the pricing model, not from a
+  bill. **Requires:** one full day of billing detail with HTTPS live, then re-read the
+  SKU. Open since 2026-11-28.
+
+- **Certificate auto-renewal.** Cannot be tested before January. The served certificate
+  reads `notAfter Jan 12 07:29:20 2027 GMT` — 45 days from issuance — and Google-managed
+  certificates renew themselves. Nothing to do; the point of listing it is that
+  "auto-renews" is currently a claim from the documentation, and `merit-aid-https` (the
+  uptime check with `validateSsl` on) is what will turn it into an observation. If the
+  renewal fails, that check is what tells you.
+
+- **Teardown.** `terraform destroy` is written from the resource dependency graph and has
+  never been run. It is stated as untested in `DEPLOYMENT.md` and it stays stated until
+  someone runs it. Two things make it non-trivial now: the load balancer grew a second
+  forwarding rule, a target-HTTPS-proxy and an SSL certificate, and the **DNS zone
+  survives** a destroy because it belongs to the domain registration rather than to this
+  stack. **Never** switch billing off instead — five-plus projects share that account,
+  `healthbuddy-prod` among them.
+
+### Deferred features
+
+- **`www.merit-aid-finder.com` does not resolve.** Only the apex does. **Requires:** an
+  A record for `www` in `main.tf` beside the apex one, then either adding the name to
+  `certificate.yaml`'s `domains` list or leaving `www` HTTP-only until it validates.
+  **Why not:** a `ManagedCertificate` does not go ACTIVE until **every** name on it
+  validates, so putting `www` on the same certificate before its DNS existed would have
+  held the apex's TLS hostage to a name with no record. Apex first was the whole point of
+  the sequencing. Do it after the presentation — and note it needs its own
+  `FrontendConfig` decision if you want `www` → apex rather than both serving.
+
+- **Code-splitting the 4.8 MB frontend bundle** (1.4 MB gzipped, nearly all Plotly).
+  Tracked as the one open checkbox under **Phase 5** — see there for the full reasoning,
+  not repeated here. In short: a performance nicety, never a correctness fix, and doing it
+  means another build, push and rollout against a live site. Listed here so it is findable
+  from one place; Phase 5 remains its owner.
+
+- **IPEDS 2023-24 adoption.** Built, validated green, and **deliberately not adopted** —
+  see **Phase 7** and §6. **Requires:** `IPEDS_YEAR=2023-24` plus the six new CSVs in the
+  bucket; the branch `phase7-ipeds-2023-24` is kept. **Why not:** the new `GBA4RTT` is the
+  2017 subcohort whose four-year window closes in the pandemic year, so the ranking
+  reshuffles for a reason unrelated to college value. Revisit when 2024-25 ships a
+  post-pandemic cohort.
+
+- **An HTTP → HTTPS redirect.** Not an omission. A `FrontendConfig` with
+  `redirectToHttps` would route the demo's guaranteed fallback —
+  `http://136.81.186.158/`, which needs no certificate and no DNS — through the thing
+  most likely to break. Add it only once the certificate has been serving long enough to
+  trust, and keep in mind a redirect on the IP cannot work: the certificate covers the
+  apex name only.
+
+### Rejected, not deferred — don't re-raise these
+
+Listed so they are not mistaken for work remaining.
+
+- **A full 1,907-institution CDS crawl.** Measured and recommended against: 38%
+  end-to-end success on the 26 best-documented institutions in the country, and an
+  existing third-party archive finds no public CDS for 49% of 3,000 schools. Phase 4.
+- **A Horizontal Pod Autoscaler.** It could not act even when it wanted to — required
+  pod anti-affinity caps backend replicas at the node count, which is fixed at 2. Phase
+  10 has the measurement.
+- **Imputing or median-filling a missing Value Score component.** `FORMULAS.md` §6
+  records why both were rejected: either one lets a non-reporting college outrank an
+  honest one.

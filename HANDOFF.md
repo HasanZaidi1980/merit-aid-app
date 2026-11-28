@@ -4,7 +4,7 @@ For Claude Code or Claude Cowork picking this up. Read `PROJECT_BRIEF.md` next f
 
 ## Status: real data, tested, deployed and running on GCP
 
-*Last updated 2026-11-25.*
+*Last updated 2026-11-28.*
 
 - **On real IPEDS 2022-23 data.** 1,907 colleges. Validated against the reference
   app's published numbers — 4 of 5 match exactly; the fifth is explained (see below).
@@ -12,7 +12,7 @@ For Claude Code or Claude Cowork picking this up. Read `PROJECT_BRIEF.md` next f
   github.com/HasanZaidi1980/merit-aid-app.
 - **Works locally.** Docker (`docker compose up --build` → http://localhost:8080) and
   direct (uvicorn :8000 + vite :5173).
-- **88 tests pass.** `cd backend && pytest` — in-memory fixtures plus the synthetic
+- **90 tests pass.** `cd backend && pytest` — in-memory fixtures plus the synthetic
   CSVs in `backend/tests/fixtures/`, so no real data files are needed. `ruff check .`
   is clean and both run in CI on every push (`.github/workflows/ci.yml`).
 - **`python scripts/smoke_test.py`** boots real uvicorn over generated sample data and
@@ -85,23 +85,32 @@ This is a **from-scratch reconstruction** that matches the *observable behavior*
 
 ## What's verified vs unverified
 
-- **Verified:** all 7 API endpoints, frontend build, Docker boot, and the pipeline against
+- **Verified:** all 5 API endpoints, frontend build, Docker boot, and the pipeline against
   the reference app's own numbers — `colleges_in_dataset` 1,907, `net_price_min` 2,200,
   `net_price_max` 63,997 and `sat_coverage` 985 all reproduce **exactly**.
 - **Unverified — audit these:**
-  - **Percentage-scaling heuristic** for admit/grad rates (`max > 1.5` is fragile).
+  - ~~**Percentage-scaling heuristic** for admit/grad rates (`max > 1.5` is fragile)~~ —
+    **removed in Phase 3.** Scaling is now declared per column from the IPEDS dictionary
+    and the converted values are verified into 0..1. `FORMULAS.md` §7.
   - **Equal 1/3 weighting** in Value Score is an assertion, not a finding.
   - ~~The curated need-only list is provisional~~ — **checked 2026-11-17 and 5 of its
-    26 entries were wrong.** Now CDS-sourced with provenance for 9 institutions;
-    the other 17 are `unknown`. A full crawl was measured and recommended against.
+    26 entries were wrong.** Replaced by per-institution CDS sourcing in Phase 4:
+    **24 institutions resolved of 56 attempted**, each with its CDS edition and an
+    expiry; the remaining 1,883 read `unknown`, which means *unchecked*, never "no
+    merit aid". A full 1,907-institution crawl was measured and recommended against.
   - Reference app showed intermittent **502s** on `/api/*` — reproduce under load.
-- **88 tests** cover scoring, the flag split, net-price coalescing, merit policy and
-  its provenance, the COA basis, declared rate scales and the Value Score weights.
-  No endpoint tests yet.
+- **90 tests** cover scoring, the flag split, net-price coalescing, merit policy and
+  its provenance, the COA basis, declared rate scales and the Value Score weights —
+  **and the endpoints**: `tests/test_api.py` added 27 tests over all five of them in
+  Phase 6 (2026-11-18), plus `tests/test_data_pipeline.py` over the real `data.py` read
+  path. The two loader fixes ported from the Phase 7 branch brought the count to 90.
 
 ## Data
 
-- **Real IPEDS 2022-23 is installed** in `backend/data/` — 7 files, ~21 MB.
+- **Real IPEDS 2022-23 is installed** in `backend/data/` — **6** files, ~21 MB
+  (`HD2022`, `SFA2122`, `IC2022_AY`, `ADM2022`, `DRVADM2022`, `DRVGR2022`). The seventh,
+  `IC2022Mission.csv`, was deleted in Phase 3.5: it was sample-generator output, not
+  IPEDS.
 - `backend/data/` is **gitignored**, so a fresh clone has no data. Either copy the folder
   across or run `python backend/scripts/make_sample_data.py` for a 300-college demo.
 - Demo mode caveat: sample UNITIDs are synthetic, so the "Merit aid" column is all
@@ -110,7 +119,10 @@ This is a **from-scratch reconstruction** that matches the *observable behavior*
 ## Fixes already applied this session (so they're not re-flagged)
 
 - Old PowerShell rejects `&&` — run commands one per line.
-- Local `pip install scikit-learn` fails on Python 3.13 (no wheel) — not needed locally; Docker builds it on 3.12. Local step only needs `pandas numpy` for sample data.
+- ~~Local `pip install scikit-learn` fails~~ — moot. `scikit-learn` was only ever
+  needed for the RAG index; `backend/requirements.txt` is now `fastapi`, `uvicorn`,
+  `pandas`, `numpy` and nothing else, all of which have wheels. Local Python is **3.14.3**
+  and `backend/myenv/` is a **3.12.10** venv; Docker builds on `python:3.12-slim`.
 - `frontend/nginx.conf` and `frontend/.dockerignore` had been lost in an earlier cleanup and were missing from the user's copy — **recreated**; the Docker build needs `nginx.conf`.
 
 ## Next steps
@@ -131,17 +143,25 @@ the pandemic year, which reshuffles the top of the rankings for a reason unrelat
 college value. The branch is kept; switching is `IPEDS_YEAR=2023-24` plus the six new
 CSVs in the bucket.
 
-Two things are genuinely outstanding, and neither is code:
+**Nothing outstanding is code.** What is deferred now lives in one place:
+**`PROJECT_STATE.md` §9 Future items**, with what each costs or buys, what it requires,
+and why it was not done. Don't keep a second copy here — that is how the test count in
+this file went stale for ten days.
 
-1. **Two measured cost savings are left on the table on purpose**, both because they
-   mutate the cluster: dropping the node boot disks from GKE's default 100 GB (~$13/mo,
-   recreates the node pool) and trimming the eleven managed-Prometheus component groups
-   (~$7/mo, control-plane change). Take them after the presentation, not before.
-2. **Teardown is still unverified**, by choice — the stack is up for the demo.
+The short version: three measured cost savings left on the table on purpose (boot disks
+~$13/mo, Prometheus scope ~$7/mo, private nodes ~$3.50/mo — all three mutate the
+cluster), one marginal cost still unmeasured (the HTTPS forwarding rule), `www` not
+resolving, the bundle not code-split, IPEDS 2023-24 not adopted, and teardown still
+unverified by choice.
 
 **A human is notified now** *(2026-11-28)*. An email channel sits on the alert policy
-beside the Pub/Sub one, and delivery was proven with a failing decoy check that tripped a
-real incident in **~292 seconds**. The address lives in cloud config, never in this repo.
+beside the Pub/Sub one, and delivery was proven end to end: a failing decoy check tripped
+a real incident in **~292 seconds** and **four emails arrived** — two firing, two
+recovered, reporting durations of 9m52s and 10m33s. That also settled the lifecycle: the
+incident self-closed in minutes rather than waiting out the 30-minute `autoClose`
+ceiling, which is what the configuration had suggested and the measurement overruled. The
+policy notifies more than once per transition; two opens and two closes on one incident
+is expected, not a fault. The address lives in cloud config, never in this repo.
 One policy covers both uptime checks — it filters on `resource.type = "uptime_url"` with
 no `check_id`, so adding a check needs no policy change. See `DEPLOYMENT.md` →
 Monitoring for the recipe and for what the test does *not* prove.
@@ -164,12 +184,13 @@ those colleges' own Common Data Sets report. `FORMULAS.md` holds the formulas.
 ```
 merit-aid-app/
   HANDOFF.md              ← this file (current status)
-  PROJECT_STATE.md        status + the full roadmap to completion — read next
+  CLAUDE.md               working rules for both agents — read before any change
+  PROJECT_STATE.md        status + roadmap + §9 Future items — read next
   PROJECT_BRIEF.md        full architecture, metrics, task list
   FORMULAS.md             every formula + why — read before changing any of them
   README.md               how to run
   ANALYSIS.md             what the reference app is + cloud/hosting findings
-  observed-api-contract.md  exact endpoints + 25-field schema
+  observed-api-contract.md  exact endpoints + 27-field schema
   DEPLOYMENT.md           GCP deploy + teardown
   docker-compose.yml
   backend/   app/{config,data,scoring,merit_policy,education,main}.py
