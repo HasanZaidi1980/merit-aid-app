@@ -4,7 +4,7 @@ For Claude Code or Claude Cowork picking this up. Read `PROJECT_BRIEF.md` next f
 
 ## Status: real data, tested, deployed and running on GCP
 
-*Last updated 2026-11-28.*
+*Last updated 2026-12-13.*
 
 - **On real IPEDS 2022-23 data.** 1,907 colleges. Validated against the reference
   app's published numbers — 4 of 5 match exactly; the fifth is explained (see below).
@@ -165,6 +165,18 @@ is expected, not a fault. The address lives in cloud config, never in this repo.
 One policy covers both uptime checks — it filters on `resource.type = "uptime_url"` with
 no `check_id`, so adding a check needs no policy change. See `DEPLOYMENT.md` →
 Monitoring for the recipe and for what the test does *not* prove.
+
+**And then it caught a real one** *(2026-12-13)*. `merit-aid-finder.com` stopped
+resolving for **6h45m** — the registration was suspended for an unverified registrant
+email, which pulls the `.com` delegation ~15 days after registration. Nothing in this
+repo or the cluster was at fault: the zone, the A record, the certificate and the pods
+were all verified correct during the outage, and **HTTP on `136.81.186.158` served 200
+throughout** (2586 passes, 0 failures) — the certificate-free fallback doing exactly what
+it is kept for. Fixed by clicking the verification link; clean from 06:46 UTC. Two
+reusable lessons: querying the **authoritative nameserver** separates a broken zone from a
+broken delegation in one command, and a failure count that **climbs hour over hour** is a
+DNS withdrawal rather than an outage. Full record in `DEPLOYMENT.md` → Domain + HTTPS and
+`PROJECT_STATE.md` → *Registrant-email suspension*.
 
 Recent work: Phase 3 replaced the hand-summed cost of attendance with the basket
 IPEDS itself nets against (459 impossible negative discounts → 0); rate scaling became

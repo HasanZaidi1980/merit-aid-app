@@ -1,6 +1,6 @@
 # Project State — Merit Aid Finder
 
-**Last updated:** 2026-11-28 · **Branch:** `main` @ `467d6f0` · **Remote:** github.com/HasanZaidi1980/merit-aid-app
+**Last updated:** 2026-12-13 · **Branch:** `main` @ `a122cc0` · **Remote:** github.com/HasanZaidi1980/merit-aid-app
 
 This is the single source of truth for *where the project stands* and *what remains*.
 It deliberately does not restate architecture, formulas, or environment traps — it
@@ -900,6 +900,12 @@ deferred decision this section used to record. The site now serves TLS on the na
 **still serves plain HTTP on `http://136.81.186.158/`**, which is the point: the
 certificate-free path is the demo's guaranteed fallback and was never taken away.
 
+> **The fallback earned its keep on 2026-12-13.** The registration was suspended for an
+> unverified registrant email and the name stopped resolving for 6h45m. HTTP on the IP
+> served 200 throughout — 2586 uptime-check passes, zero failures. Full record below
+> under *Registrant-email suspension*; the diagnostic procedure is in `DEPLOYMENT.md` →
+> Domain + HTTPS.
+
 #### What the pre-work got right and wrong
 
 The 2026-11-27 analysis is kept below in condensed form because the costs it predicted
@@ -1082,6 +1088,50 @@ under a registration paid up to 2027-11-27 that this config cannot re-delegate. 
 `google_compute_global_address.ingress.address` rather than a literal IP, so the name and
 the address are one fact and cannot drift. Full procedure and gotchas in `DEPLOYMENT.md`
 → *Domain + HTTPS*.
+
+### Registrant-email suspension — the domain went dark for 6h45m ⚠️ *2026-12-13, resolved*
+
+**Cause: ICANN registrant-email verification, not anything in this project.** A new gTLD
+registration must have its registrant contact email verified within ~15 days. The domain
+was registered **2026-11-27T23:07:32Z**; the mail was never opened; on day 15 the
+registrar set the registration `SUSPENDED` with `issues: ['UNVERIFIED_EMAIL']`, which
+withdraws the `.com` delegation.
+
+**Nothing in the stack was wrong.** The Cloud DNS zone, the apex `A` record, the
+certificate, the pods, the Ingress and both forwarding rules were all verified correct
+*during* the outage. Only the delegation was gone.
+
+| Measured | |
+|---|---|
+| Outage window | **2026-12-13 00:00 → 06:45 UTC**, 6h45m |
+| `http://136.81.186.158/api/health` | 200 throughout — **2586 passes, 0 failures** |
+| `https://merit-aid-finder.com/` | unreachable; the name resolved nowhere |
+| Failure shape | **ramped** 3 → 13 → 22 → 37 → 50 → 71 failures/hour as caches expired |
+| Recovery | clean from **06:46 UTC**, all probers, one minute after the link was clicked |
+| Certificate | ACTIVE throughout, expires 2027-01-11 |
+
+**Three things worth carrying forward:**
+
+1. **One command separates a broken zone from a broken delegation.** Query the
+   authoritative nameserver directly — if `ns-cloud-d1.googledomains.com` answers while
+   `8.8.8.8` returns NXDOMAIN, the zone is fine and the problem is at the registrar.
+   Recipe in `DEPLOYMENT.md`.
+2. **A failure count that climbs hour over hour is a DNS withdrawal, not an outage.** A
+   dead pod or an invalid certificate fails every prober at once. This one drained with
+   the caches, which is also why *several* alert emails arrived instead of one.
+3. **Certificate renewal is a DNS lookup.** The suspension landed inside this
+   certificate's renewal window, so a longer one would have broken HTTPS even after the
+   name came back. This corrects the standing note that renewal "needs no action" — it
+   needs the name to resolve. See §9, *Certificate auto-renewal*.
+
+**There is no `gcloud` command for this.** No resend, no verify — the whole verb list was
+checked. It is a human clicking a link, or a resend from **Network Services → Cloud
+Domains**. `gcloud domains registrations update` was deliberately not run; it mutates a
+paid registration.
+
+**The monitoring did its job.** `merit-aid-https` caught a real outage the IP check could
+not see, and the email channel put it in front of a human — the first time it fired on
+something that was not a deliberate decoy.
 
 ### Phase 10 — Production review ✅ *2026-11-27*
 
@@ -1454,6 +1504,13 @@ attribution.
   "auto-renews" is currently a claim from the documentation, and `merit-aid-https` (the
   uptime check with `validateSsl` on) is what will turn it into an observation. If the
   renewal fails, that check is what tells you.
+
+  **One precondition is now known rather than assumed:** renewal is a DNS lookup, so it
+  cannot complete while the name does not resolve. The 2026-12-13 registrant-email
+  suspension proved the exposure by landing inside this renewal window — it was cleared
+  in under seven hours, so the renewal is unaffected, but **the domain resolving is a
+  dependency of HTTPS staying up, not only of HTTPS coming up.** Watch the registration
+  state, not just the certificate.
 
 - **Teardown.** `terraform destroy` is written from the resource dependency graph and has
   never been run. It is stated as untested in `DEPLOYMENT.md` and it stays stated until

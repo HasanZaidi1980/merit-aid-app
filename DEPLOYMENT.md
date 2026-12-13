@@ -604,6 +604,12 @@ images, `kubectl apply -f deploy/k8s/`. About **15–20 minutes**, most of it th
 `http://136.81.186.158/` path is **still live and still certificate-free**, deliberately:
 it is the demo's guaranteed fallback and needs neither DNS nor a certificate to work.
 
+> **The name went dark for 6h45m on 2026-12-13** — not TLS, not DNS, not the cluster.
+> The registration was suspended for an unverified registrant email. See
+> **[Incident: the registration was suspended, and the name stopped resolving](#incident-the-registration-was-suspended-and-the-name-stopped-resolving)**
+> below. The `http://136.81.186.158/` fallback served normally throughout, which is the
+> whole reason it is kept.
+
 ### What owns what
 
 | Piece | Where it lives | Why there |
@@ -643,6 +649,116 @@ fallback through the component most likely to not be ready. `kubernetes.io/ingre
 is pinned to `"true"` on the Ingress so nobody removes port 80 by accident. If a redirect
 is wanted later it is a `FrontendConfig` with `redirectToHttps`, and only after the
 certificate has been serving long enough to trust.
+
+### Incident: the registration was suspended, and the name stopped resolving
+
+**2026-12-13, 00:00–06:45 UTC. Resolved by Hasan clicking a verification link.**
+
+ICANN requires the registrant contact email on a new gTLD registration to be verified
+within ~15 days. `merit-aid-finder.com` was registered **2026-11-27T23:07:32Z**, the
+verification mail was never opened, and on day 15 the registrar suspended the
+registration — which pulls the `.com` delegation. Everything *inside* the project stayed
+correct and nothing in this repo was at fault.
+
+```
+state      SUSPENDED
+issues     ['UNVERIFIED_EMAIL']
+```
+
+**What broke and what did not:**
+
+| | During the outage |
+|---|---|
+| `http://136.81.186.158/api/health` | **200 throughout.** 2586 uptime-check passes, 0 failures. |
+| `https://merit-aid-finder.com/` | dead — the name did not resolve anywhere |
+| DNS zone `merit-aid-finder-com` | intact |
+| Apex `A` record | intact and correct (`136.81.186.158`) |
+| Certificate `mcrt-64b471be-…` | ACTIVE the whole time |
+| Pods, Ingress, forwarding rules | untouched |
+
+#### The one-step diagnostic — ask the authoritative server, not a resolver
+
+NXDOMAIN from a public resolver has two very different causes, and **one command tells
+them apart**:
+
+```bash
+nslookup merit-aid-finder.com 8.8.8.8                        # -> Non-existent domain
+nslookup merit-aid-finder.com ns-cloud-d1.googledomains.com  # -> 136.81.186.158
+```
+
+The authoritative nameserver answering correctly while a public resolver says the name
+does not exist means **the zone is fine and the delegation is gone**. That is a registrar
+problem, not a Cloud DNS problem — stop debugging records and go look at the registration:
+
+```bash
+gcloud domains registrations list                      # STATE column
+gcloud domains registrations describe merit-aid-finder.com --format=json   # issues[]
+```
+
+> **Do not try to query the gTLD servers directly** (`nslookup … a.gtld-servers.net`).
+> That was attempted here and returned the ISP resolver's own junk — consumer networks
+> intercept port 53 — so the result was inconclusive and discarded. The authoritative-server
+> test above is the decisive one and needs no special network.
+
+#### The failure curve is itself a signature
+
+Hourly results for the `merit-aid-https` uptime check (`validateSsl` on), against **zero
+failures in the preceding 69 hours**:
+
+```
+hour (UTC)       pass  FAIL          <- 300s alignment, 6 probers
+2026-12-12T23       6     0
+2026-12-13T00      69     3          <- delegation withdrawn
+2026-12-13T01      59    13
+2026-12-13T02      50    22
+2026-12-13T03      35    37
+2026-12-13T04      22    50
+2026-12-13T05       1    71
+2026-12-13T06       7    59          <- recovery inside this hour
+```
+
+**Failures that climb hour over hour instead of appearing all at once are a DNS
+withdrawal, not an outage.** A dead pod or a bad certificate fails every prober at once.
+This ramped as each resolver's cached answer expired, which also explains why *several*
+alert emails arrived rather than one: the check flapped across the threshold repeatedly
+while the caches drained.
+
+Recovery, per minute, after the verification link was clicked:
+
+```
+06:44   0 pass   1 FAIL
+06:45   2 pass   2 FAIL     <- turning
+06:46   3 pass   0 FAIL
+06:47   2 pass   0 FAIL     <- clean from here, all probers
+```
+
+Verified after recovery: registration `ACTIVE` with no issues, `nslookup … 8.8.8.8` →
+`136.81.186.158`, `https://merit-aid-finder.com/` → 200 with a valid chain,
+`/api/health` → 200, `/api/meta` serving real data, certificate still ACTIVE and expiring
+`2027-01-11`.
+
+#### What this costs if it is not caught
+
+The suspension landed **inside the certificate's renewal window**. Google-managed renewal
+is a DNS lookup, so a name that does not resolve cannot renew, and the certificate here
+expires **2027-01-11**. A six-hour suspension cost nothing; a multi-week one would have
+taken HTTPS down *after* DNS came back and required re-issuance. This is the concrete
+reason the `merit-aid-https` check exists with `--validate-ssl=true`.
+
+#### What there is no command for
+
+There is **no `gcloud` subcommand to resend or complete registrant verification.** The
+full verb list is `delete`, `describe`, `get-register-parameters`,
+`initiate-push-transfer`, `list`, `register`, `renew-domain`, `search-domains`, `update`
+(checked 2026-12-13). The fix is a human clicking the link in the registrar's mail, or
+resending it from the console: **Network Services → Cloud Domains →
+`merit-aid-finder.com`**. `gcloud domains registrations update` was deliberately *not*
+run to re-trigger it — it mutates a paid registration and was not authorised.
+
+**If it happens again**, search the registrant mailbox for `in:anywhere
+merit-aid-finder.com` — `in:anywhere` is what reaches spam and trash, which is where it
+was. The registrant address is on the registration; read it with
+`gcloud domains registrations describe`, and keep it out of this repo.
 
 ### What issuance actually took
 
@@ -684,6 +800,11 @@ notAfter    : Jan 12 07:29:20 2027 GMT          <- 45 days; Google auto-renews
 the resource was created. Renewal is Google's job and needs no action here — but a failed
 renewal is silent, which is why `merit-aid-https` exists as an uptime check with
 `--validate-ssl=true`.
+
+> **"Needs no action here" assumes the name resolves.** Renewal is a DNS lookup Google
+> performs, exactly like issuance, so anything that takes the name off the internet also
+> blocks renewal — as the 2026-12-13 suspension nearly did, landing inside this
+> certificate's renewal window. See the incident section above.
 
 ### Two gotchas worth knowing
 
